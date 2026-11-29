@@ -21,7 +21,7 @@ export interface MapGauge {
   mmLabel: string;
   color: string; // per-gauge palette colour (matches the timeline)
   reporting: boolean;
-  bom?: boolean; // a BoM site: drawn as a square, and not what the map opens on
+  bom?: boolean; // a BoM site: drawn as a square
 }
 
 export interface RadarOverlay {
@@ -55,19 +55,23 @@ const NAME_MIN_ZOOM = 11;
 export default function RainfallMap({ gauges, height = 540, radar, onRadarLayerChange, children }: RainfallMapProps) {
   const mapRef = useRef<GMap | null>(null);
   const mapsRef = useRef<MapsLibrary | null>(null);
-  const didFitRef = useRef(false);
+  // The set of sites the view was last fitted to.
+  const fittedRef = useRef("");
   const [zoom, setZoom] = useState<number | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const radarLayerRef = useRef<RadarLayerHandle | null>(null);
   const tileLayerRef = useRef<RainViewerLayerHandle | null>(null);
 
-  const fitToGauges = (all: MapGauge[]) => {
+  // Fit the view to every site, the farm's gauges and BoM's alike. BoM sites
+  // arrive a moment after the gauges, so this runs again when the set of sites
+  // changes, and not when only their totals do (the time slider).
+  const fitToGauges = (gs: MapGauge[]) => {
     const map = mapRef.current;
     const maps = mapsRef.current;
-    // Open on the farm's own gauges; BoM sites can be tens of km away.
-    const own = all.filter((g) => !g.bom);
-    const gs = own.length > 0 ? own : all;
     if (!map || !maps || gs.length === 0) return;
+    const ids = gs.map((g) => g.id).sort().join(",");
+    if (ids === fittedRef.current) return;
+    fittedRef.current = ids;
     if (gs.length === 1) {
       map.setCenter({ lat: gs[0].lat, lng: gs[0].lng });
       map.setZoom(15);
@@ -84,18 +88,12 @@ export default function RainfallMap({ gauges, height = 540, radar, onRadarLayerC
     setZoom(map.getZoom() ?? null);
     map.addListener("zoom_changed", () => setZoom(map.getZoom() ?? null));
     setMapReady(true);
-    if (!didFitRef.current && gauges.length > 0) {
-      fitToGauges(gauges);
-      didFitRef.current = true;
-    }
+    fitToGauges(gauges);
   };
 
-  // Fit to the gauges once they first arrive (data can load after the map).
+  // Fit to the sites as they arrive (data can load after the map).
   useEffect(() => {
-    if (!didFitRef.current && mapRef.current && gauges.length > 0) {
-      fitToGauges(gauges);
-      didFitRef.current = true;
-    }
+    fitToGauges(gauges);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gauges]);
 

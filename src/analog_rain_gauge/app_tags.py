@@ -2,6 +2,8 @@ from pydoover.tags import Tag, Tags, Delta
 
 
 class AnalogRainGaugeTags(Tags):
+    # Title of the app's card: "<name>: <event rainfall>mm".
+    app_display_name = Tag("string", default="Rain Gauge")
     since_event = Tag("number", default=0)
     since_9am = Tag("number", default=0, log_on=Delta(amount=1.0))
     total_rainfall = Tag("number", default=0, log_on=Delta(amount=1.0))

@@ -27,6 +27,7 @@ Measure and report rainfall, events and historical activity from a tipping bucke
 | **Millimeters per Pulse** | Rainfall in mm per pulse from the gauge | `0.2` |
 | **Event Rainfall Threshold** | Amount of rainfall that triggers an event | `1.0` |
 | **Event Completion Duration** | Hours of no rainfall to end an event | `24` |
+| **Timezone** | IANA name (e.g. `Australia/Sydney`) that decides when 9am is. Blank uses the device's local time | `Blank` |
 
 <br/>
 ## Integrations

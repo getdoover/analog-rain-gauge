@@ -68,6 +68,15 @@ class AnalogRainGaugeApplication(Application):
             await self.start_event()
 
         await self.tags.intensity.set(self._calc_intensity())
+        await self.update_display_name()
+
+    async def update_display_name(self):
+        """Show the current event's rainfall in the app title, e.g. "Rain Gauge: 12.4mm"."""
+        name = self.app_display_name or "Rain Gauge"
+        event_mm = round(self.tags.since_event.value or 0, 2)
+        display_name = f"{name}: {event_mm:g}mm"
+        if self.tags.app_display_name.value != display_name:
+            await self.tags.app_display_name.set(display_name)
 
     async def ensure_output_pin(self):
         if self.config.output_pin.value is None:
@@ -76,7 +85,7 @@ class AnalogRainGaugeApplication(Application):
         await self.platform_iface.set_do(int(self.config.output_pin.value), True)
 
     async def check_9am_reset(self):
-        now = datetime.now(timezone.utc).astimezone()
+        now = self.config.local_now()
         last_9am_reset = self.tags.last_9am_reset.value
         if last_9am_reset:
             as_dt = datetime.fromtimestamp(last_9am_reset, tz=now.tzinfo)
@@ -184,6 +193,7 @@ class AnalogRainGaugeApplication(Application):
             event_started = self.tags.event_started.value
             event_started_dt = datetime.fromtimestamp(event_started / 1000.0, tz=timezone.utc)
             duration_hours = (last_pulse - event_started_dt).total_seconds() / 3600
+            local_tz = self.config.local_now().tzinfo
 
             log.info("Event completed, resetting event rainfall")
             await self.create_message(
@@ -196,8 +206,8 @@ class AnalogRainGaugeApplication(Application):
                 {
                     "event": {
                         "type": "event",
-                        "started": event_started_dt.astimezone().isoformat(),
-                        "ended": last_pulse.astimezone().isoformat(),
+                        "started": event_started_dt.astimezone(local_tz).isoformat(),
+                        "ended": last_pulse.astimezone(local_tz).isoformat(),
                         "total_mm": round(event_total, 2),
                         "duration_hours": round(duration_hours, 2),
                         "intensity_mm_hr": round(

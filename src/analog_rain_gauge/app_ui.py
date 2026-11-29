@@ -5,7 +5,7 @@ from pydoover import ui
 from .app_tags import AnalogRainGaugeTags
 
 
-class AnalogRainGaugeUI(ui.UI):
+class AnalogRainGaugeUI(ui.UI, display_name=AnalogRainGaugeTags.app_display_name):
     widget = ui.RemoteComponent(
         "Rainfall Chart",
         component_url="$config.app().dv_widget_url",

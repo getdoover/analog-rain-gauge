@@ -35,6 +35,22 @@ its data-channel name), which the widget reads. Gauges need a **location** set
 on the device to appear on the map; gauges without one still appear in the table
 and the totals.
 
+## BoM rainfall sites
+
+The dashboard can also show Bureau of Meteorology rain gauges. Create a
+**BoM Station** device for the site with its Rainfall station number set, and
+grant it to the dashboard (add BoM Station to **Apps Installed**, or grant its
+group). Each one appears as a square pin on the map and a row marked **BoM** in
+the gauge table, with its rain over the selected window read from the BoM
+Station's own history (one reading per 15 minutes on most feeds). A BoM Station
+with no rain station, such as a river gauge, is left out.
+
+BoM sites are usually off the property, so by default they stay out of the
+average, wettest and driest tiles and the rainfall-over-time chart, and the map
+opens on the farm's own gauges. Turn on **Count BoM Sites In Totals** to include
+them. Their history starts when the BoM Station was installed: BOM's feed only
+holds the last few hours.
+
 ## BOM radar
 
 Every 10 minutes (**Schedule**, advanced) the processor downloads any new radar

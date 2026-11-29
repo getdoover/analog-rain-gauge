@@ -66,6 +66,15 @@ interface PulseMessage {
   data?: { pulse?: { mm?: number; timestamp?: number } };
 }
 
+/** A BoM Station rain reading from its `tag_values` history: the rain that fell
+ *  in the feed's period (15 minutes on most feeds), logged at the observation time. */
+interface BomRainMessage {
+  id: string;
+  timestamp?: number;
+  channel?: { agent_id?: string };
+  data?: Record<string, { rain_15min?: number } | undefined>;
+}
+
 const RADAR_OPACITY = 0.85;
 // RainViewer tiles for the last ~2 hours instead of our own BOM composite.
 const USE_RAINVIEWER = false;
@@ -102,6 +111,7 @@ function radarFrameNear(frames: RadarFrame[], t: number, kind: "local" | "nation
 
 // Stable empty array so an unloaded query doesn't churn downstream memos.
 const EMPTY_PULSES: PulseMessage[] = [];
+const EMPTY_BOM: BomRainMessage[] = [];
 
 // Pulse fetch bounds: paginate older within the window until drained, capped so
 // an extreme-rainfall gauge can't fan out unboundedly.
@@ -113,6 +123,8 @@ interface DashboardDeploymentConfig {
     string,
     {
       gauge_app_name?: string | null;
+      bom_app_name?: string | null;
+      bom_in_totals?: boolean | null;
       farm_name?: string | null;
       ignored_groups?: string[] | null;
     } & Record<string, unknown>
@@ -129,6 +141,7 @@ interface GaugeRow {
   reporting: boolean;
   lastSeenMs: number | null;
   color: string; // BOM band colour for the window total (map pin + table dot)
+  bom: boolean; // a BoM Station site rather than one of the farm's own gauges
 }
 
 // ---------------------------------------------------------------------------
@@ -154,6 +167,15 @@ function gaugeChannel(d: RainDeviceEntry, gaugeAppName: string): string {
     }
   }
   return gaugeAppName;
+}
+
+/** The install key of a device's BoM Station app, if that is what supplies its
+ *  rain: it has one and no gauge install. */
+function bomKey(d: RainDeviceEntry, gaugeAppName: string, bomAppName: string): string | null {
+  const installs = Array.isArray(d.app_installs) ? d.app_installs : [];
+  if (!bomAppName || installs.some((i) => i?.application_name === gaugeAppName)) return null;
+  const inst = installs.find((i) => i?.application_name === bomAppName && i.name);
+  return inst?.name ?? null;
 }
 
 const PERIODS: { key: Period; label: string }[] = [
@@ -286,6 +308,8 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   );
   const appCfg = deploymentConfig?.applications?.[dashboardAppKey];
   const gaugeAppName = (typeof appCfg?.gauge_app_name === "string" && appCfg.gauge_app_name) || "analog_rain_gauge";
+  const bomAppName = typeof appCfg?.bom_app_name === "string" ? appCfg.bom_app_name.trim() : "bom";
+  const bomInTotals = appCfg?.bom_in_totals === true;
   const farmName = (typeof appCfg?.farm_name === "string" && appCfg.farm_name.trim()) || "All gauges";
 
   const ignoreGroupIds = useMemo(() => {
@@ -308,15 +332,28 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   }, [allDevices, ignoreGroupIds]);
   const deviceIds = useMemo(() => devices.map((d) => d.id), [devices]);
 
+  // BoM Station devices: their rain comes from tag history, not gauge pulses.
+  const bomKeyByDevice = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const d of devices) {
+      const key = bomKey(d, gaugeAppName, bomAppName);
+      if (key) m[d.id] = key;
+    }
+    return m;
+  }, [devices, gaugeAppName, bomAppName]);
+  const bomKeys = useMemo(() => [...new Set(Object.values(bomKeyByDevice))].sort(), [bomKeyByDevice]);
+  const gaugeDevices = useMemo(() => devices.filter((d) => !(d.id in bomKeyByDevice)), [devices, bomKeyByDevice]);
+  const gaugeIds = useMemo(() => gaugeDevices.map((d) => d.id), [gaugeDevices]);
+
   // Each gauge's data channel = its install whose application_name matches the
   // configured gauge app (falls back to the app name itself). Usually uniform
   // (the gauge app is allow_many=false), but we resolve per-device so a mixed
   // fleet still works.
   const channelByDevice = useMemo(() => {
     const m: Record<string, string> = {};
-    for (const d of devices) m[d.id] = gaugeChannel(d, gaugeAppName);
+    for (const d of gaugeDevices) m[d.id] = gaugeChannel(d, gaugeAppName);
     return m;
-  }, [devices, gaugeAppName]);
+  }, [gaugeDevices, gaugeAppName]);
   const uniqueChannels = useMemo(
     () => [...new Set(Object.values(channelByDevice))],
     [channelByDevice],
@@ -337,7 +374,7 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   const { aggregatesByAgent: tagAggs, query: tagQuery } = useMultiAgentAggregates<TagValuesAggregate>(
     "tag_values",
     deviceIds,
-    { fields: uniqueChannels.length > 0 ? uniqueChannels : [gaugeAppName] },
+    { fields: [...(uniqueChannels.length > 0 ? uniqueChannels : [gaugeAppName]), ...bomKeys] },
   );
 
   // Stable "now" + the timeline's buckets for the selected period. Pinned at
@@ -363,14 +400,14 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   const client = useDooverClient();
   const windowStartMs = bins.length > 0 ? bins[0].start : nowMs - periodDays(period) * 86_400_000;
   const pulseQuery = useQuery({
-    queryKey: ["rainfall-pulses", dataChannel, [...deviceIds].sort().join(","), period],
-    enabled: deviceIds.length > 0 && !!dataChannel && bins.length > 0,
+    queryKey: ["rainfall-pulses", dataChannel, [...gaugeIds].sort().join(","), period],
+    enabled: gaugeIds.length > 0 && !!dataChannel && bins.length > 0,
     staleTime: 60_000,
     queryFn: async () => {
       const after = generateSnowflakeIdAtTime(dayjs(windowStartMs));
       const before = generateSnowflakeIdAtTime(dayjs(nowMs + 60_000));
       const byId = new Map<string, PulseMessage>();
-      let agentIds = [...deviceIds];
+      let agentIds = [...gaugeIds];
       let agentBefore: string[] | undefined;
       for (let page = 0; page < MAX_PULSE_PAGES && agentIds.length > 0; page++) {
         const res = await client.agents.getMultiAgentMessages(dataChannel, {
@@ -393,9 +430,49 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   });
   const pulseMessages = pulseQuery.data ?? EMPTY_PULSES;
 
-  // pulse messages → per-device PulseSample[] (ms timestamp + mm).
+  // 3b. BoM sites' rain readings over the same window, read the same way from
+  //     their `tag_values` history. A site logs a reading every period, wet or
+  //     dry: 30 days of 15-minute readings is 2,880, just inside the page cap.
+  const bomQuery = useQuery({
+    queryKey: ["rainfall-bom", bomKeys.join(","), Object.keys(bomKeyByDevice).sort().join(","), period],
+    enabled: bomKeys.length > 0 && bins.length > 0,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const after = generateSnowflakeIdAtTime(dayjs(windowStartMs));
+      const before = generateSnowflakeIdAtTime(dayjs(nowMs + 60_000));
+      const byId = new Map<string, BomRainMessage>();
+      for (const key of bomKeys) {
+        let agentIds = Object.keys(bomKeyByDevice).filter((id) => bomKeyByDevice[id] === key);
+        let agentBefore: string[] | undefined;
+        for (let page = 0; page < MAX_PULSE_PAGES && agentIds.length > 0; page++) {
+          const res = await client.agents.getMultiAgentMessages("tag_values", {
+            agent_id: agentIds,
+            after,
+            ...(agentBefore ? { agent_before: agentBefore } : { before }),
+            agent_message_limit: PULSE_PAGE_LIMIT,
+            field_name: [`${key}.rain_15min`],
+          });
+          for (const m of (res.results ?? []) as unknown as BomRainMessage[]) byId.set(m.id, m);
+          const cursors = res.next_cursors;
+          if (!cursors || Object.keys(cursors).length === 0) break;
+          agentIds = Object.keys(cursors);
+          agentBefore = agentIds.map((id) => cursors[id]);
+        }
+      }
+      return [...byId.values()];
+    },
+  });
+  const bomMessages = bomQuery.data ?? EMPTY_BOM;
+
+  // pulse messages and BoM readings → per-device PulseSample[] (ms timestamp + mm).
   const pulsesByDevice = useMemo(() => {
     const out: Record<string, PulseSample[]> = {};
+    for (const m of bomMessages) {
+      const id = m.channel?.agent_id;
+      const mm = id ? m.data?.[bomKeyByDevice[id]]?.rain_15min : null;
+      if (!id || typeof mm !== "number" || !(mm > 0) || typeof m.timestamp !== "number") continue;
+      (out[id] ??= []).push({ ts: m.timestamp, mm });
+    }
     for (const m of pulseMessages) {
       const id = m.channel?.agent_id;
       const p = m.data?.pulse;
@@ -406,18 +483,39 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
       (out[id] ??= []).push({ ts, mm });
     }
     return out;
-  }, [pulseMessages]);
+  }, [pulseMessages, bomMessages, bomKeyByDevice]);
+
+  // When each BoM site's latest rain reading was observed. A BoM Station with
+  // no rain station (a river gauge, say) never has one, and is left out.
+  const bomRainTime = useMemo(() => {
+    const out: Record<string, number | null> = {};
+    for (const [id, key] of Object.entries(bomKeyByDevice)) {
+      const agg = tagAggs[id];
+      if (agg) out[id] = num(agg.data?.[key]?.rain_time);
+    }
+    return out;
+  }, [bomKeyByDevice, tagAggs]);
+  const rainDevices = useMemo(
+    () => devices.filter((d) => !(d.id in bomKeyByDevice) || bomRainTime[d.id] != null),
+    [devices, bomKeyByDevice, bomRainTime],
+  );
 
   // Per-gauge stacked-timeline series: mm bucketed into the bins, one colour
   // per gauge (stable by device order).
   const series = useMemo<TimelineSeries[]>(
     () =>
-      devices.map((d) => ({
+      rainDevices.map((d) => ({
         id: d.id,
         name: displayNameOf(d),
         binMm: bucketPulses(pulsesByDevice[d.id] ?? [], bins),
       })),
-    [devices, pulsesByDevice, bins],
+    [rainDevices, pulsesByDevice, bins],
+  );
+  // The farm's totals, average and timeline are its own gauges', unless the
+  // dashboard is set to count BoM sites too. The map and table show every site.
+  const totalsSeries = useMemo(
+    () => (bomInTotals ? series : series.filter((s) => !(s.id in bomKeyByDevice))),
+    [series, bomInTotals, bomKeyByDevice],
   );
 
   // Selection clamped to the current bins — guards the one frame after a period
@@ -438,9 +536,11 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
 
   // 4. assemble the per-gauge rows
   const rows = useMemo<GaugeRow[]>(() => {
-    return devices.map((dev) => {
+    return rainDevices.map((dev) => {
       const tagAgg = tagAggs[dev.id];
-      const lastSeenMs = tagAgg?.last_updated ?? null;
+      const bom = dev.id in bomKeyByDevice;
+      // A BoM site is as fresh as its latest observation, not its last poll.
+      const lastSeenMs = bom ? bomRainTime[dev.id] ?? null : tagAgg?.last_updated ?? null;
       const reporting = lastSeenMs != null && nowMs - lastSeenMs < REPORTING_WINDOW_MS;
       const hasPulses = (pulsesByDevice[dev.id]?.length ?? 0) > 0;
       return {
@@ -453,12 +553,13 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
         reporting,
         lastSeenMs,
         color: rgb(bomBand(windowTotals[dev.id] ?? 0)),
+        bom,
       };
     });
-  }, [devices, tagAggs, windowTotals, pulsesByDevice, nowMs]);
+  }, [rainDevices, tagAggs, bomKeyByDevice, bomRainTime, windowTotals, pulsesByDevice, nowMs]);
 
   // Stats over gauges we've actually heard from (reporting, or with pulses).
-  const withData = useMemo(() => rows.filter((r) => r.hasData), [rows]);
+  const withData = useMemo(() => rows.filter((r) => r.hasData && (bomInTotals || !r.bom)), [rows, bomInTotals]);
   const stats = useMemo(() => {
     if (withData.length === 0) return null;
     const totals = withData.map((r) => r.total);
@@ -479,12 +580,12 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   const windowLabel =
     bins.length > 0 ? `${bins[sel[0]]?.full} – ${bins[sel[1]]?.full}` : "";
   const windowTotalAll = useMemo(
-    () => Object.values(windowTotals).reduce((s, v) => s + v, 0),
-    [windowTotals],
+    () => totalsSeries.reduce((s, ser) => s + (windowTotals[ser.id] ?? 0), 0),
+    [totalsSeries, windowTotals],
   );
   const hasAnyRain = useMemo(
-    () => series.some((s) => s.binMm.some((v) => v > 0)),
-    [series],
+    () => totalsSeries.some((s) => s.binMm.some((v) => v > 0)),
+    [totalsSeries],
   );
 
   // The full BOM rainfall-totals scale (every band) for the map legend.
@@ -529,6 +630,7 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
             mmLabel: fmt(mm),
             color: rgb(bomBand(mm)),
             reporting: r.reporting,
+            bom: r.bom,
           };
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -728,7 +830,7 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
           ) : (
             <RainfallTimeline
               bins={bins}
-              series={series}
+              series={totalsSeries}
               selection={sel}
               onSelectionChange={setSelection}
             />
@@ -771,6 +873,20 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
                       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                         <ColorDot color={g.color} muted={!g.hasData} />
                         <span style={{ fontWeight: 500 }}>{g.name}</span>
+                        {g.bom && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 600,
+                              color: "var(--muted-foreground)",
+                              border: "1px solid var(--border)",
+                              borderRadius: 999,
+                              padding: "0 6px",
+                            }}
+                          >
+                            BoM
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td style={{ padding: "8px 16px", textAlign: "right", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>

@@ -21,6 +21,7 @@ export interface MapGauge {
   mmLabel: string;
   color: string; // per-gauge palette colour (matches the timeline)
   reporting: boolean;
+  bom?: boolean; // a BoM site: drawn as a square, and not what the map opens on
 }
 
 export interface RadarOverlay {
@@ -60,9 +61,12 @@ export default function RainfallMap({ gauges, height = 540, radar, onRadarLayerC
   const radarLayerRef = useRef<RadarLayerHandle | null>(null);
   const tileLayerRef = useRef<RainViewerLayerHandle | null>(null);
 
-  const fitToGauges = (gs: MapGauge[]) => {
+  const fitToGauges = (all: MapGauge[]) => {
     const map = mapRef.current;
     const maps = mapsRef.current;
+    // Open on the farm's own gauges; BoM sites can be tens of km away.
+    const own = all.filter((g) => !g.bom);
+    const gs = own.length > 0 ? own : all;
     if (!map || !maps || gs.length === 0) return;
     if (gs.length === 1) {
       map.setCenter({ lat: gs[0].lat, lng: gs[0].lng });
@@ -195,7 +199,7 @@ function GaugePin({ gauge, showName }: { lat: number; lng: number; gauge: MapGau
           width: DOT,
           height: DOT,
           boxSizing: "border-box",
-          borderRadius: 999,
+          borderRadius: gauge.bom ? 3 : 999,
           background: gauge.color,
           border: "2px solid #fff",
           boxShadow: "0 0 0 1px rgba(0,0,0,.45),0 1px 5px rgba(0,0,0,.55)",

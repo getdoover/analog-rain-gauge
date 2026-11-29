@@ -115,6 +115,23 @@ class AnalogRainGaugeDashboardConfig(config.Schema):
         "renamed fork of the Analog Rain Gauge app.",
     )
 
+    bom_app_name = config.String(
+        "BoM App Name",
+        default="bom",
+        description="The application name of the BoM Station app. Any device granted to "
+        "this dashboard that runs it with a rain station set is shown as a BoM site, "
+        "on the map and in the gauge table. Blank leaves BoM sites out.",
+        advanced=True,
+    )
+
+    bom_in_totals = config.Boolean(
+        "Count BoM Sites In Totals",
+        name="bom_in_totals",
+        default=False,
+        description="Include BoM sites in the average, wettest and driest tiles and the "
+        "rainfall-over-time chart. Off, those cover only the farm's own gauges.",
+    )
+
     farm_name = config.String(
         "Farm Name",
         default="",

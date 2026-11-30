@@ -30,6 +30,7 @@ import {
 } from "./lib/rainfall";
 import RainfallMap, { type MapGauge, type RadarOverlay } from "./components/RainfallMap";
 import MapTimeSlider from "./components/MapTimeSlider";
+import { FullScreen, FullScreenButton } from "./components/FullScreen";
 import { frameAt, type RadarFrame } from "./lib/radar";
 import { usePrefetchRadar, useRadarFrames, useRadarGrid, useRadarGrids } from "./lib/useRadar";
 import { rainViewerFrameAt, useRainViewerFrames } from "./lib/rainviewer";
@@ -294,6 +295,8 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   const dashboardAppKey = uiElement?.app_key ?? "";
 
   const [period, setPeriod] = useState<Period>("7d");
+  const [fullScreen, setFullScreen] = useState(false);
+  const closeFullScreen = useCallback(() => setFullScreen(false), []);
 
   // 1. DEVICE_MAP — every gauge this dashboard can see, with location + installs.
   const { devices: allDevices, isLoading: cfgLoading } = useDeviceMap<RainDeviceEntry>(
@@ -727,6 +730,7 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   }
 
   return (
+    <FullScreen open={fullScreen} onClose={closeFullScreen}>
     <div style={{ background: "var(--muted)", padding: 20, borderRadius: "var(--radius, 10px)" }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {/* Header */}
@@ -741,6 +745,7 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
               {reportingCount}/{rows.length} reporting
             </span>
             <PeriodToggle period={period} onChange={setPeriod} />
+            <FullScreenButton open={fullScreen} onToggle={() => setFullScreen((f) => !f)} />
           </div>
         </div>
 
@@ -773,7 +778,8 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
           ) : (
             <RainfallMap
               gauges={mapGauges}
-              height={520}
+              // Full screen, the map takes most of the window's height.
+              height={fullScreen ? Math.max(520, window.innerHeight - 220) : 520}
               radar={radarOverlay}
               onRadarLayerChange={onRadarLayerChange}
             >
@@ -918,6 +924,7 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
         </div>
       </div>
     </div>
+    </FullScreen>
   );
 }
 

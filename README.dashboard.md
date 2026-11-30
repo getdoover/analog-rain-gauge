@@ -49,9 +49,10 @@ Station's own history (one reading per 15 minutes on most feeds). A BoM Station
 with no rain station, such as a river gauge, is left out.
 
 BoM sites are usually off the property, so by default they stay out of the
-average, wettest and driest tiles and the rainfall-over-time chart. Turn on
-**Count BoM Sites In Totals** to include them. The map opens on every site,
-BoM's included. Their history starts when the BoM Station was installed: BOM's feed only
+average, wettest and driest tiles and the rainfall-over-time chart. Two
+settings bring them in, each on its own: **Count BoM Sites In Summary Tiles**
+and **Show BoM Sites In Rainfall Chart**. The map opens on every site, BoM's
+included. Their history starts when the BoM Station was installed: BOM's feed only
 holds the last few hours.
 
 ## BOM radar

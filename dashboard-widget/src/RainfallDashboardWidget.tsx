@@ -126,6 +126,7 @@ interface DashboardDeploymentConfig {
       gauge_app_name?: string | null;
       bom_app_name?: string | null;
       bom_in_totals?: boolean | null;
+      bom_in_chart?: boolean | null;
       farm_name?: string | null;
       ignored_groups?: string[] | null;
     } & Record<string, unknown>
@@ -312,7 +313,9 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   const appCfg = deploymentConfig?.applications?.[dashboardAppKey];
   const gaugeAppName = (typeof appCfg?.gauge_app_name === "string" && appCfg.gauge_app_name) || "analog_rain_gauge";
   const bomAppName = typeof appCfg?.bom_app_name === "string" ? appCfg.bom_app_name.trim() : "bom";
-  const bomInTotals = appCfg?.bom_in_totals === true;
+  // `bom_in_totals` keeps its key from when it also covered the chart.
+  const bomInTiles = appCfg?.bom_in_totals === true;
+  const bomInChart = appCfg?.bom_in_chart === true;
   const farmName = (typeof appCfg?.farm_name === "string" && appCfg.farm_name.trim()) || "All gauges";
 
   const ignoreGroupIds = useMemo(() => {
@@ -514,11 +517,12 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
       })),
     [rainDevices, pulsesByDevice, bins],
   );
-  // The farm's totals, average and timeline are its own gauges', unless the
-  // dashboard is set to count BoM sites too. The map and table show every site.
-  const totalsSeries = useMemo(
-    () => (bomInTotals ? series : series.filter((s) => !(s.id in bomKeyByDevice))),
-    [series, bomInTotals, bomKeyByDevice],
+  // The timeline is the farm's own gauges, unless the dashboard is set to show
+  // BoM sites in it too (the tiles have their own setting). The map and table
+  // show every site.
+  const chartSeries = useMemo(
+    () => (bomInChart ? series : series.filter((s) => !(s.id in bomKeyByDevice))),
+    [series, bomInChart, bomKeyByDevice],
   );
 
   // Selection clamped to the current bins — guards the one frame after a period
@@ -562,7 +566,7 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   }, [rainDevices, tagAggs, bomKeyByDevice, bomRainTime, windowTotals, pulsesByDevice, nowMs]);
 
   // Stats over gauges we've actually heard from (reporting, or with pulses).
-  const withData = useMemo(() => rows.filter((r) => r.hasData && (bomInTotals || !r.bom)), [rows, bomInTotals]);
+  const withData = useMemo(() => rows.filter((r) => r.hasData && (bomInTiles || !r.bom)), [rows, bomInTiles]);
   const stats = useMemo(() => {
     if (withData.length === 0) return null;
     const totals = withData.map((r) => r.total);
@@ -583,12 +587,17 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
   const windowLabel =
     bins.length > 0 ? `${bins[sel[0]]?.full} – ${bins[sel[1]]?.full}` : "";
   const windowTotalAll = useMemo(
-    () => totalsSeries.reduce((s, ser) => s + (windowTotals[ser.id] ?? 0), 0),
-    [totalsSeries, windowTotals],
+    () => chartSeries.reduce((s, ser) => s + (windowTotals[ser.id] ?? 0), 0),
+    [chartSeries, windowTotals],
   );
+  // The chart's own average: its sites can differ from the tiles' now.
+  const chartAvg = useMemo(() => {
+    const shown = rows.filter((r) => r.hasData && (bomInChart || !r.bom));
+    return shown.length > 0 ? shown.reduce((s, r) => s + r.total, 0) / shown.length : 0;
+  }, [rows, bomInChart]);
   const hasAnyRain = useMemo(
-    () => totalsSeries.some((s) => s.binMm.some((v) => v > 0)),
-    [totalsSeries],
+    () => chartSeries.some((s) => s.binMm.some((v) => v > 0)),
+    [chartSeries],
   );
 
   // The full BOM rainfall-totals scale (every band) for the map legend.
@@ -836,7 +845,7 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
           ) : (
             <RainfallTimeline
               bins={bins}
-              series={totalsSeries}
+              series={chartSeries}
               selection={sel}
               onSelectionChange={setSelection}
             />
@@ -852,7 +861,7 @@ function RainfallDashboardWidgetInner({ uiElement }: { uiElement: UiRemoteCompon
             </span>{" "}
             across all gauges · average{" "}
             <span style={{ color: "var(--foreground)", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
-              {stats ? fmt(stats.avg) : "0"} mm
+              {fmt(chartAvg)} mm
             </span>
           </div>
         </Card>

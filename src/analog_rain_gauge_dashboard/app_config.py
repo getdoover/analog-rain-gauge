@@ -124,12 +124,21 @@ class AnalogRainGaugeDashboardConfig(config.Schema):
         advanced=True,
     )
 
+    # Keeps its key from when it also covered the chart.
     bom_in_totals = config.Boolean(
-        "Count BoM Sites In Totals",
+        "Count BoM Sites In Summary Tiles",
         name="bom_in_totals",
         default=False,
-        description="Include BoM sites in the average, wettest and driest tiles and the "
-        "rainfall-over-time chart. Off, those cover only the farm's own gauges.",
+        description="Include BoM sites in the average, wettest and driest tiles. "
+        "Off, the tiles cover only the farm's own gauges.",
+    )
+
+    bom_in_chart = config.Boolean(
+        "Show BoM Sites In Rainfall Chart",
+        name="bom_in_chart",
+        default=False,
+        description="Stack BoM sites into the rainfall-over-time chart alongside the "
+        "farm's own gauges. Off, the chart shows only the farm's own gauges.",
     )
 
     farm_name = config.String(

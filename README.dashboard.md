@@ -18,6 +18,9 @@ been granted access to into a single view:
   through the selected window, moving the radar and each gauge's total (rain
   from the window start up to the slider) together.
 
+**Full screen** (top right) opens the dashboard over the whole window, with a
+taller map; Esc or the same button closes it.
+
 Periods: **Today** (live, from each gauge's since-9am tag) · **7 days** ·
 **30 days** (from each gauge's daily rainfall totals).
 
